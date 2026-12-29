@@ -11,3 +11,114 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum AppointmentStatus {
+  BOOKED
+  CANCELLED
+
+  @@map("appointment_status")
+}
+
+model Dentist {
+  id           Int                @id @default(autoincrement())
+  firstName    String             @map("first_name")
+  lastName     String             @map("last_name")
+  active       Boolean            @default(true)
+  visitTypes   DentistVisitType[]
+  appointments Appointment[]
+
+  @@map("dentists")
+}
+
+model VisitType {
+  id              Int                @id @default(autoincrement())
+  // Stable name for code and tests, e.g. "detartrage". `name` is what callers hear.
+  code            String             @unique
+  name            String
+  durationMinutes Int                @map("duration_minutes")
+  dentists        DentistVisitType[]
+  appointments    Appointment[]
+
+  @@map("visit_types")
+}
+
+/// Which dentist performs which visit type.
+model DentistVisitType {
+  dentistId   Int       @map("dentist_id")
+  visitTypeId Int       @map("visit_type_id")
+  dentist     Dentist   @relation(fields: [dentistId], references: [id], onDelete: Cascade)
+  visitType   VisitType @relation(fields: [visitTypeId], references: [id], onDelete: Cascade)
+
+  @@id([dentistId, visitTypeId])
+  @@map("dentist_visit_types")
+}
+
+/// Weekly opening hours, in Paris time. A lunch break is two rows for one day;
+/// a day with no row is closed.
+model OpeningHours {
+  id           Int @id @default(autoincrement())
+  // ISO weekday: 1 = Monday, 7 = Sunday.
+  weekday      Int
+  // Minutes after midnight, e.g. 540 = 09:00.
+  opensMinute  Int @map("opens_minute")
+  closesMinute Int @map("closes_minute")
+
+  @@unique([weekday, opensMinute])
+  @@map("opening_hours")
+}
+
+/// Days the clinic is closed whatever the weekly hours say, e.g. public holidays.
+model ClosedDay {
+  date   DateTime @id @db.Date
+  reason String
+
+  @@map("closed_days")
+}
+
+model Patient {
+  id           Int           @id @default(autoincrement())
+  firstName    String        @map("first_name")
+  lastName     String        @map("last_name")
+  // International format, e.g. +33612345678. Not unique: families share a phone.
+  phone        String
+  appointments Appointment[]
+  calls        Call[]
+
+  @@index([phone])
+  @@map("patients")
+}
+
+/// Rescheduling updates the row; cancelling sets the status, which frees the slot.
+/// The constraint "appointments_no_double_booking" is written by hand in the
+/// migration, because Prisma's schema language cannot express it.
+model Appointment {
+  id          Int               @id @default(autoincrement())
+  dentistId   Int               @map("dentist_id")
+  visitTypeId Int               @map("visit_type_id")
+  patientId   Int               @map("patient_id")
+  startsAt    DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime          @map("ends_at") @db.Timestamptz(3)
+  status      AppointmentStatus @default(BOOKED)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  dentist     Dentist           @relation(fields: [dentistId], references: [id])
+  visitType   VisitType         @relation(fields: [visitTypeId], references: [id])
+  patient     Patient           @relation(fields: [patientId], references: [id])
+
+  @@index([dentistId, startsAt])
+  @@index([patientId])
+  @@map("appointments")
+}
+
+/// One phone call. Transcript and reply times come with the "Save each call" ticket.
+model Call {
+  id         Int       @id @default(autoincrement())
+  patientId  Int?      @map("patient_id")
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt    DateTime? @map("ended_at") @db.Timestamptz(3)
+  needsHuman Boolean   @default(false) @map("needs_human")
+  patient    Patient?  @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+  @@map("calls")
+}
